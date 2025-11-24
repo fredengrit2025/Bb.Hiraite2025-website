@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Bb. Hiraite 2025 - Online Voting (Hybrid)</title>
+<style>
+body{font-family:Arial,Helvetica,sans-serif;
+  background-image:url('background.png');
+  background-size:cover;background-position:center;color:#fff;margin:0;padding:0}
+header{padding:20px;text-align:center}
+.container{max-width:720px;margin:30px auto;background:rgba(0,0,0,0.55);padding:20px;border-radius:10px;box-shadow:0 0 15px rgba(0,0,0,0.4)}
+.candidate{background:rgba(0,0,0,0.45);padding:12px;border-radius:8px;margin-bottom:14px}
+.candidate img{width:100%;border-radius:8px;margin-bottom:8px}
+button{width:100%;padding:10px;background:#8a5a3b;color:#fff;border:0;border-radius:5px;cursor:pointer;font-size:16px}
+button:hover{background:#a06b4e}
+.vote-count{color:#ffd9b3;font-weight:700;margin:6px 0}
+.admin-panel{margin-top:24px}
+.admin-box{display:none;background:rgba(255,255,255,0.06);padding:12px;border-radius:8px}
+.small{font-size:13px;color:#f0e6dd}
+.flex-row{display:flex;gap:10px}
+</style>
+
+<!-- Firebase SDK (optional - only active if you add keys) -->
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database.js"></script>
+
+<script>
+// ---------------- HYBRID MODE ----------------
+// Offline by default. Add Firebase config below to enable online/Facebook mode.
+
+let firebaseEnabled = false;
+let app, auth, db, votesRef;
+
+// Paste your Firebase config here to enable online mode (leave empty for offline)
+const firebaseConfig = {
+  apiKey: "",
+  authDomain: "",
+  databaseURL: "",
+  projectId: "",
+  storageBucket: "",
+  messagingSenderId: "",
+  appId: ""
+};
+
+function initFirebaseIfConfigured(){
+  if(firebaseConfig.apiKey && firebaseConfig.apiKey.length>5){
+    try{
+      app = firebase.initializeApp(firebaseConfig);
+      auth = firebase.auth();
+      db = firebase.database();
+      votesRef = db.ref('votes');
+      firebaseEnabled = true;
+      console.log('Firebase initialized — online mode enabled');
+      attachFirebaseListeners();
+    }catch(e){
+      console.warn('Firebase init error:', e);
+    }
+  } else {
+    console.log('Firebase not configured — running in offline mode');
+  }
+}
+
+// utility: slugify names to use as data-id attributes
+function slugify(name){
+  return name.replace(/\s+/g,'-').replace(/[^a-zA-Z0-9\-]/g,'').toLowerCase();
+}
+
+// candidate list (display names)
+const candidates = [
+  'Lea A. Dante',
+  'Jimarie Therese A. Napoles',
+  'Latisha R. Gatchalian',
+  'Karen Mae N. Arpon',
+  'Armie Jenn L. Mercurio',
+  'Chalseya Beatriz B. Dela Cruz',
+  'Mariane Elaine A. Obaob',
+  'Jesamae D. Sabuya'
+];
+
+// offline counters
+let offlineCounts = {};
+candidates.forEach(c => offlineCounts[c]=0);
+
+let currentUserId = null;
+
+// Facebook login (only works if firebaseEnabled and FB login enabled in Firebase console)
+function fbLogin(){
+  if(!firebaseEnabled){ alert('Firebase not configured — offline mode only.'); return; }
+  const provider = new firebase.auth.FacebookAuthProvider();
+  auth.signInWithPopup(provider)
+    .then(result=>{
+      currentUserId = result.user.uid;
+      document.getElementById('loginMsg').innerText = `Hello ${result.user.displayName}! You can now vote.`;
+      document.getElementById('fbLogin').style.display = 'none';
+    })
+    .catch(err=>{
+      console.error(err);
+      document.getElementById('loginMsg').innerText = `Login failed: ${err.message}`;
+    });
+}
+
+// main vote function (works offline or online)
+function vote(name){
+  if(!firebaseEnabled){
+    // offline mode: increment local counter & update DOM
+    offlineCounts[name] = (offlineCounts[name]||0) + 1;
+    const el = document.querySelector('[data-id="'+slugify(name)+'"]');
+    if(el) el.innerText = offlineCounts[name];
+    alert(`Thank you! You voted for ${name} (Offline Mode).`);
+    console.log('Offline counts:', offlineCounts);
+    return;
+  }
+
+  // online / Firebase mode
+  if(!currentUserId){ alert('Please login with Facebook first.'); return; }
+
+  const ref = db.ref('votes/' + currentUserId);
+  ref.get()
+    .then(snap=>{
+      if(snap.exists()){
+        alert('You have already voted.');
+      } else {
+        ref.set({ candidate: name, time: Date.now() })
+           .then(()=> alert(`Thank you! You voted for ${name}`))
+           .catch(e=> { console.error(e); alert('Vote failed: '+e.message) });
+      }
+    })
+    .catch(e=> { console.error(e); alert('Error checking vote: '+e.message) });
+}
+
+// attach Firebase realtime listener (updates counts and admin view)
+function attachFirebaseListeners(){
+  if(!firebaseEnabled) return;
+  votesRef.on('value', snap=>{
+    const data = snap.val() || {};
+    const counts = {};
+    Object.values(data).forEach(v=>{
+      if(v && v.candidate) counts[v.candidate] = (counts[v.candidate]||0) + 1;
+    });
+    // update candidate counts DOM
+    candidates.forEach(name=>{
+      const el = document.querySelector('[data-id="'+slugify(name)+'"]');
+      if(el) el.innerText = counts[name] || 0;
+    });
+    // admin JSON
+    const adminData = document.getElementById('adminData');
+    if(adminData) adminData.textContent = JSON.stringify(counts, null, 2);
+  });
+}
+
+// admin functions
+function adminLogin(){
+  const pass = prompt('Enter admin password:');
+  if(pass === 'admin123'){ document.getElementById('adminBox').style.display = 'block'; }
+  else alert('Wrong password');
+}
+
+function resetVotes(){
+  if(!confirm('Reset ALL votes? This cannot be undone.')) return;
+  if(!firebaseEnabled){
+    // reset offline
+    candidates.forEach(c=> offlineCounts[c]=0);
+    candidates.forEach(c=>{ const el = document.querySelector('[data-id="'+slugify(c)+'"]'); if(el) el.innerText = 0; });
+    alert('Offline votes reset');
+    return;
+  }
+  db.ref('votes').remove()
+    .then(()=> alert('Votes reset successfully'))
+    .catch(e=> alert('Reset failed: '+e.message));
+}
+
+// initialize on page load
+window.addEventListener('DOMContentLoaded', ()=>{
+  // populate offline counts in DOM
+  candidates.forEach(name=>{
+    const el = document.querySelector('[data-id="'+slugify(name)+'"]');
+    if(el) el.innerText = offlineCounts[name] || 0;
+  });
+  initFirebaseIfConfigured();
+});
+</script>
+</head>
+
+<body>
+<header>
+  <h1>Bb. Hiraite 2025<br>Online Voting</h1>
+  <img src="logo.png" alt="Event Logo" style="margin-top:15px;width:180px;height:auto;display:block;margin-left:auto;margin-right:auto">
+</header>
+
+<div class="container">
+  <div class="flex-row" style="margin-bottom:12px">
+    <button id="fbLogin" onclick="fbLogin()">Login with Facebook to Vote</button>
+    <button onclick="adminLogin()" style="background:#444">Admin Login</button>
+  </div>
+  <div id="loginMsg" class="small"></div>
+
+  <h2>Select Your Candidate</h2>
+
+  <!-- Candidates (images must be in same folder) -->
+  <div class="candidate">
+    <img src="photo1.jpg" alt="Lea A. Dante">
+    <h3>Lea A. Dante</h3>
+    <div class="vote-count">Votes: <span data-id="lea-a-dante">0</span></div>
+    <button onclick="vote('Lea A. Dante')">Vote</button>
+  </div>
+
+  <div class="candidate">
+    <img src="photo2.jpg" alt="Jimarie Therese A. Napoles">
+    <h3>Jimarie Therese A. Napoles</h3>
+    <div class="vote-count">Votes: <span data-id="jimarie-therese-a-napoles">0</span></div>
+    <button onclick="vote('Jimarie Therese A. Napoles')">Vote</button>
+  </div>
+
+  <div class="candidate">
+    <img src="photo3.jpg" alt="Latisha R. Gatchalian">
+    <h3>Latisha R. Gatchalian</h3>
+    <div class="vote-count">Votes: <span data-id="latisha-r-gatchalian">0</span></div>
+    <button onclick="vote('Latisha R. Gatchalian')">Vote</button>
+  </div>
+
+  <div class="candidate">
+    <img src="photo4.jpg" alt="Karen Mae N. Arpon">
+    <h3>Karen Mae N. Arpon</h3>
+    <div class="vote-count">Votes: <span data-id="karen-mae-n-arpon">0</span></div>
+    <button onclick="vote('Karen Mae N. Arpon')">Vote</button>
+  </div>
+
+  <div class="candidate">
+    <img src="photo5.jpg" alt="Armie Jenn L. Mercurio">
+    <h3>Armie Jenn L. Mercurio</h3>
+    <div class="vote-count">Votes: <span data-id="armie-jenn-l-mercurio">0</span></div>
+    <button onclick="vote('Armie Jenn L. Mercurio')">Vote</button>
+  </div>
+
+  <div class="candidate">
+    <img src="photo6.jpg" alt="Chalseya Beatriz B. Dela Cruz">
+    <h3>Chalseya Beatriz B. Dela Cruz</h3>
+    <div class="vote-count">Votes: <span data-id="chalseya-beatriz-b-dela-cruz">0</span></div>
+    <button onclick="vote('Chalseya Beatriz B. Dela Cruz')">Vote</button>
+  </div>
+
+  <div class="candidate">
+    <img src="photo7.jpg" alt="Mariane Elaine A. Obaob">
+    <h3>Mariane Elaine A. Obaob</h3>
+    <div class="vote-count">Votes: <span data-id="mariane-elaine-a-obaob">0</span></div>
+    <button onclick="vote('Mariane Elaine A. Obaob')">Vote</button>
+  </div>
+
+  <div class="candidate">
+    <img src="photo8.jpg" alt="Jesamae D. Sabuya">
+    <h3>Jesamae D. Sabuya</h3>
+    <div class="vote-count">Votes: <span data-id="jesamae-d-sabuya">0</span></div>
+    <button onclick="vote('Jesamae D. Sabuya')">Vote</button>
+  </div>
+
+  <!-- Admin box (hidden until admin login) -->
+  <div class="admin-panel">
+    <div id="adminBox" class="admin-box">
+      <h3>Admin — Live Counts</h3>
+      <pre id="adminData" style="white-space:pre-wrap;color:#fff"></pre>
+      <div style="margin-top:10px"><button onclick="resetVotes()" style="background:#b30000">Reset Votes</button></div>
+    </div>
+  </div>
+</div>
+</body>
+</html>
